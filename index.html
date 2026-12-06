@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="ระบบจัดตารางเวรสภานักเรียนรายสัปดาห์">
+  <title>จัดตารางเวร — สภานักเรียน</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;500;600;700&display=swap">
+  <link rel="stylesheet" href="css/scheduler.css">
+</head>
+<body>
+  <header class="topbar no-print">
+    <div class="brand">
+      <span class="brand__title">จัดตารางเวร</span>
+      <span class="brand__sub">สภานักเรียน · รายสัปดาห์</span>
+    </div>
+    <div class="weeknav">
+      <button data-act="week-prev" title="สัปดาห์ก่อน" aria-label="สัปดาห์ก่อน">‹</button>
+      <input type="date" id="weekPick" data-act="week-pick" aria-label="เลือกสัปดาห์">
+      <button data-act="week-next" title="สัปดาห์ถัดไป" aria-label="สัปดาห์ถัดไป">›</button>
+      <button class="weeknav__today" data-act="week-today">สัปดาห์ที่จะถึง</button>
+      <span id="weekLabel" class="weeknav__label"></span>
+    </div>
+  </header>
+
+  <nav class="tabs no-print">
+    <button data-tab="week">① เงื่อนไขสัปดาห์</button>
+    <button data-tab="schedule">② ตารางเวร</button>
+    <button data-tab="stats">สถิติ</button>
+    <button data-tab="members">รายชื่อสภา</button>
+    <button data-tab="settings">ตั้งค่า</button>
+    <button data-tab="help">วิธีใช้</button>
+  </nav>
+
+  <main id="main"></main>
+
+  <div id="modalWrap" class="modal-wrap hidden"><div id="modal" class="modal" role="dialog" aria-modal="true"></div></div>
+  <div id="toast" class="toast" role="status"></div>
+
+  <noscript>ต้องเปิด JavaScript เพื่อใช้งาน</noscript>
+  <script src="js/scheduler/algorithm.js"></script>
+  <script src="js/scheduler/defaults.js"></script>
+  <script src="js/scheduler/sheet.js"></script>
+  <script src="js/scheduler/app.js"></script>
+</body>
+</html>

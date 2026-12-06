@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ผลทดสอบระบบจัดเวร</title>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;600;700&display=swap">
+  <link rel="stylesheet" href="../css/scheduler.css">
+  <style>
+    .summary { display: flex; align-items: center; gap: 14px; }
+    .summary b { font-size: 22px; }
+    .t { border-top: 1px solid var(--border-light); padding: 10px 0; }
+    .t:first-of-type { border-top: 0; }
+    .t__head { display: flex; gap: 10px; align-items: baseline; cursor: pointer; }
+    .t__icon { font-weight: 700; width: 18px; }
+    .t--pass .t__icon { color: var(--ok); }
+    .t--fail .t__icon { color: var(--err); }
+    .t__name { font-weight: 600; flex: 1; }
+    .t ul { margin: 6px 0 0 28px; padding: 0; }
+    .t li { font-size: 14px; list-style: none; }
+    .t li.ok::before { content: '✓ '; color: var(--ok); }
+    .t li.bad::before { content: '✗ '; color: var(--err); }
+    .t li.note::before { content: 'ℹ '; color: var(--info); }
+    .t li.bad { color: var(--err); }
+    .t li.note { color: var(--ink-light); }
+    .wt { margin: 8px 0 0 28px; font-size: 13px; }
+    .wt td, .wt th { padding: 3px 6px; }
+  </style>
+</head>
+<body>
+  <header class="topbar"><div class="brand"><span class="brand__title">ผลทดสอบระบบจัดเวร</span><span class="brand__sub">tests/scheduler.test.js</span></div>
+    <div class="weeknav"><a class="btn" href="../index.html">← กลับหน้าจัดเวร</a><button class="btn btn--pri" id="rerun">รันใหม่</button></div></header>
+  <main id="out"></main>
+  <script src="../js/scheduler/algorithm.js"></script>
+  <script src="../js/scheduler/defaults.js"></script>
+  <script src="../js/scheduler/sheet.js"></script>
+  <script src="scheduler.test.js"></script>
+  <script>
+    const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+    function show() {
+      const t0 = performance.now();
+      const res = SchedulerTests.run();
+      const ms = Math.round(performance.now() - t0);
+      const pass = res.filter(r => r.pass).length;
+      let h = `<section class="card summary ${pass === res.length ? '' : ''}"><b class="${pass === res.length ? 'text-ok' : 'text-err'}">ผ่าน ${pass}/${res.length} เทส</b>
+        <span class="muted">ใช้เวลา ${ms} ms · ตัวสุ่มกำหนด seed ผลจึงเหมือนเดิมทุกครั้ง · ไม่แตะข้อมูลจริงในหน้าจัดเวร</span></section>`;
+      const groups = [...new Set(res.map(r => r.group))];
+      for (const g of groups) {
+        h += `<section class="card"><h2>${esc(g)}</h2>`;
+        for (const r of res.filter(x => x.group === g)) {
+          h += `<div class="t ${r.pass ? 't--pass' : 't--fail'}"><div class="t__head"><span class="t__icon">${r.pass ? '✓' : '✗'}</span><span class="t__name">${esc(r.name)}</span><span class="muted">${r.ms} ms</span></div><ul>`;
+          r.checks.forEach(c => { h += `<li class="${c.pass ? 'ok' : 'bad'}">${esc(c.msg)}</li>`; });
+          r.notes.forEach(n => { h += `<li class="note">${esc(n)}</li>`; });
+          h += '</ul>';
+          if (r.weekTable) {
+            h += `<div class="table-wrap wt"><table><thead><tr><th>จุดเวร</th>${SchedulerTests.DAYS.map(d => `<th>${d}</th>`).join('')}</tr></thead><tbody>`;
+            r.weekTable.forEach(row => { h += `<tr><th>${esc(row[0])}</th>${row.slice(1).map(x => `<td>${esc(x)}</td>`).join('')}</tr>`; });
+            h += '</tbody></table></div>';
+          }
+          h += '</div>';
+        }
+        h += '</section>';
+      }
+      document.getElementById('out').innerHTML = h;
+    }
+    document.getElementById('rerun').addEventListener('click', show);
+    show();
+  </script>
+</body>
+</html>
