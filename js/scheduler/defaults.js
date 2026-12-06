@@ -18,14 +18,25 @@
     ['ปลื้ม', 'M', '5/6'], ['ซานต้า', 'F', '5/6'], ['เอย', 'F', '5/7'], ['โฮป', 'F', '5/7'],
     ['ปูน', 'F', '5/8'], ['เดียร์', 'F', '5/9'], ['ลีอัน', 'F', '5/12'], ['อาร์ต', 'F', '5/12'],
     ['ลันเต', 'F', '5/12'], ['ไจ๋', 'F', '5/12'], ['ออกัส', 'F', '5/12'], ['ม่อน', 'F', '5/16'],
-    ['น้ำหนึ่ง', 'F', '5/16'], ['ฟ้า', 'F', '5/5'], ['พิ้งกี้', 'F', '5/16'], ['ทอฝัน', 'F', '5/16'],
+    ['น้ำหนึ่ง', 'F', '5/16'], ['ฟ้า/5', 'F', '5/5'], ['พิ้งกี้', 'F', '5/16'], ['ทอฝัน', 'F', '5/16'],
     ['เมย์', 'F', '5/5']
   ];
+  // ทีมประจำประตู4: เวรแค่ประตู4 วนกันทีละคู่ [ชื่อ, เพศ] (ไม่ต้องใส่ห้อง เพราะไม่ได้เป็นพิธีกร/เชิญธง)
+  const GATE4_TEAM = [
+    [['เปียโน', 'F'], ['ชมพู่', 'F']],
+    [['ใบหม่อน', 'F'], ['ธีร์', 'M']],
+    [['วุ้นเส้น', 'F'], ['ฟ้า/8', 'F']],
+    [['กาละแม', 'F'], ['ตองหนึ่ง', 'F']],
+    [['แคมปัส', 'M'], ['มุกดา', 'F']],
+    [['หมิว', 'F'], ['ข้าวหอม', 'F']]
+  ];
+  const GATE4_STATION = 'gate3';
   const EXEC = ['พิ้งกี้', 'เมย์', 'ทอฝัน'];          // ฝ่ายบริหาร (เรียงตามลำดับวน)
   const MC_A = ['มาวิน', 'กระต่าย', 'ไจ๋'];            // พิธีกรกลุ่มหลัก
   const MC_B = ['ยีนส์', 'เดียร์', 'อาร์ต', 'ลันเต'];   // พิธีกรกลุ่มคู่
 
   // type: exec | mc | flag | normal
+  // pairs = [[idA,idB],...] → จุดนี้เป็น "ทีมประจำจุด" (ตั้งค่าใน buildState / หน้าตั้งค่า)
   // min = ต้องมีอย่างน้อย, ideal = ปกติ, max = สูงสุด
   // ลำดับในรายการ = ลำดับแถวในตาราง (ตามรูปแบบตารางที่ใช้ส่งกลุ่ม)
   // priority = ความสำคัญตอนคนไม่พอ (1 = ได้คนก่อน) ใช้กับจุดทั่วไป
@@ -39,15 +50,19 @@
     { id: 'exec', name: 'เวรบริหาร', type: 'exec', min: 1, ideal: 1, max: 1, group: '' },
     { id: 'gate1', name: 'ประตู1', type: 'normal', min: 2, ideal: 2, max: 2, group: 'ประตู', priority: 1 },
     { id: 'gate2', name: 'ประตู2', type: 'normal', min: 2, ideal: 2, max: 2, group: 'ประตู', priority: 1 },
-    { id: 'gate3', name: 'ประตู3', type: 'normal', min: 2, ideal: 2, max: 2, group: 'ประตู', priority: 1 },
+    { id: 'gate3', name: 'ประตู4', type: 'normal', min: 2, ideal: 2, max: 2, group: 'ประตู', priority: 1 },
     { id: 'sirindhorn', name: 'มุมรักสิรินธร', type: 'normal', min: 1, ideal: 1, max: 1, group: '', priority: 1 },
     { id: 'slow9', name: 'สายเฉื่อยหน้าอาคาร9', type: 'normal', min: 1, ideal: 2, max: 2, group: 'สายเฉื่อย', priority: 2 },
     { id: 'wcBasket', name: 'ห้องน้ำสนามบาส', type: 'normal', min: 1, ideal: 2, max: 2, group: 'ห้องน้ำ', priority: 2 },
     { id: 'wc10', name: 'ห้องน้ำอาคาร10', type: 'normal', min: 1, ideal: 2, max: 2, group: 'ห้องน้ำ', priority: 2 },
     { id: 'garage', name: 'โรงรถหน้าสหกรณ์', type: 'normal', min: 1, ideal: 1, max: 1, group: '', priority: 1 }
   ];
-  // ชื่อจุดเวอร์ชันก่อน (ใช้ย้ายข้อมูลเก่าให้เป็นชื่อแบบใหม่)
-  const OLD_NAMES = { gate1: 'ประตู 1', gate2: 'ประตู 2', gate3: 'ประตู 3', slow9: 'สายเฉื่อยหน้าอาคาร 9', wc10: 'ห้องน้ำอาคาร 10', slow5: 'สายเฉื่อยหน้าอาคาร 5' };
+  // ชื่อจุดเวอร์ชันก่อน ๆ (ข้อมูลที่บันทึกไว้แล้วจะถูกเปลี่ยนเป็นชื่อปัจจุบันให้อัตโนมัติ)
+  // ชื่อที่ผู้ใช้ตั้งเองจะไม่ถูกแตะ
+  const OLD_NAMES = {
+    gate1: ['ประตู 1'], gate2: ['ประตู 2'], gate3: ['ประตู 3', 'ประตู3'],
+    slow9: ['สายเฉื่อยหน้าอาคาร 9'], wc10: ['ห้องน้ำอาคาร 10'], slow5: ['สายเฉื่อยหน้าอาคาร 5']
+  };
 
   const SETTINGS = { execJoinNormal: true, historyWeeks: 8, sheetTheme: 'light' };
   const LEAVE_REASONS = ['ลาป่วย', 'ลากิจ', 'ลาไปค่าย'];
@@ -66,17 +81,31 @@
     members.forEach((m, i) => { if (m.role === 'exec') slots.push(i); });
     const execSorted = slots.map(i => members[i]).sort((a, b) => EXEC.indexOf(a.name) - EXEC.indexOf(b.name));
     slots.forEach((i, k) => { members[i] = execSorted[k]; });
+    const stations = JSON.parse(JSON.stringify(STATIONS));
+    addTeam(members, stations);
     return {
-      version: 1,
+      version: 2,
       members,
       classes: JSON.parse(JSON.stringify(CLASSES)),
-      stations: JSON.parse(JSON.stringify(STATIONS)),
+      stations,
       settings: Object.assign({}, SETTINGS),
       weeks: {},
       currentWeek
     };
   }
 
-  root.SchedulerDefaults = { CLASSES, MEMBERS, EXEC, MC_A, MC_B, STATIONS, OLD_NAMES, SETTINGS, LEAVE_REASONS, buildState, uid };
+  // เพิ่มทีมประจำประตู4 (ใช้ทั้งตอนสร้างใหม่ และตอนอัปเกรดข้อมูลเดิม)
+  function addTeam(members, stations) {
+    const st = stations.find(s => s.id === GATE4_STATION);
+    if (!st) return false;
+    st.pairs = GATE4_TEAM.map(pair => pair.map(([name, gender]) => {
+      let m = members.find(x => x.name === name);
+      if (!m) { m = { id: uid(), name, gender, cls: '', role: 'normal', mc: '' }; members.push(m); }
+      return m.id;
+    }));
+    return true;
+  }
+
+  root.SchedulerDefaults = { CLASSES, MEMBERS, EXEC, MC_A, MC_B, STATIONS, OLD_NAMES, SETTINGS, LEAVE_REASONS, GATE4_TEAM, GATE4_STATION, addTeam, buildState, uid };
   if (typeof module !== 'undefined' && module.exports) module.exports = root.SchedulerDefaults;
 })(typeof window !== 'undefined' ? window : globalThis);

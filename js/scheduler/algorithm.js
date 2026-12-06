@@ -7,6 +7,8 @@
      2) พิธีกร+เชิญธง: เลือก 2 คู่พร้อมกัน ให้ได้ครบทั้งคู่และซ้ำน้อยที่สุด
      3) จุดทั่วไป    : คำนวณจำนวนคนต่อจุด (ขั้นต่ำ → ปกติ → สูงสุด)
                        แล้วจับคู่คน↔ช่อง ด้วย Hungarian algorithm ให้ "คะแนนซ้ำ" รวมต่ำสุด
+     0) ทีมประจำจุด  : จุดที่ตั้ง pairs ไว้ (เช่น ประตู4) ใช้เฉพาะคนในทีม วนเป็นคู่
+                       คู่ที่ "ไม่ได้อยู่นานที่สุด" ได้ก่อน ทีมนี้ไม่ถูกจัดไปจุดอื่นเลย
    ───────────────────────────────────────────── */
 (function (root) {
   'use strict';
@@ -78,9 +80,29 @@
     return (o && o[d]) || defaultUniform(state, m, d);
   }
   const availableOn = (state, week, d) => state.members.filter(m => !isLeave(week, m.id, d));
+
+  /* ───────── ทีมประจำจุด (เวรวนเป็นคู่) ─────────
+     station.pairs = [[idA, idB], ...] → จุดนี้ใช้เฉพาะคนในรายการ และคนในรายการไม่ไปจุดอื่น */
+  function pairsOf(state, st) {
+    if (!st || !Array.isArray(st.pairs)) return [];
+    const ok = new Set(state.members.map(m => m.id));
+    return st.pairs.map(p => (p || []).filter(id => ok.has(id))).filter(p => p.length);
+  }
+  const rotationStations = state => enabledStations(state).filter(s => pairsOf(state, s).length);
+  // { memberId: stationId } ของคนที่อยู่ทีมประจำจุด
+  function rosterOf(state) {
+    const r = {};
+    rotationStations(state).forEach(s => pairsOf(state, s).forEach(p => p.forEach(id => { if (!r[id]) r[id] = s.id; })));
+    return r;
+  }
+  // สมาชิกหลัก (ไม่นับทีมประจำจุด) ที่มาในวันนั้น
+  function mainAvailableOn(state, week, d) {
+    const r = rosterOf(state);
+    return availableOn(state, week, d).filter(m => !r[m.id]);
+  }
   // วันที่ "ทุกคนที่มา" ใส่เสื้อกีฬาสี → อนุญาตให้คนใส่กีฬาสีเป็นพิธีกร/เชิญธงได้
   function dayIsAllColor(state, week, d) {
-    const a = availableOn(state, week, d);
+    const a = mainAvailableOn(state, week, d);
     return a.length > 0 && a.every(m => uniformOf(state, week, m, d) === 'color');
   }
 
@@ -235,7 +257,44 @@
   function makeCtx(state, hist, rng) {
     const groups = {};
     state.stations.forEach(s => { if (s.group) groups[s.id] = s.group; });
-    return { hist, groups, rng, weekCount: {}, weekGroup: {}, prev: null, noise: {}, keepPos: null };
+    return { hist, groups, rng, weekCount: {}, weekGroup: {}, prev: null, noise: {}, keepPos: null, rotLast: {}, dayNum: 0 };
+  }
+  // เลขวัน (นับต่อเนื่องข้ามสัปดาห์) ใช้เทียบว่าใครอยู่ล่าสุดเมื่อไร
+  const dayNumOf = (key, d) => Math.round(parseKey(key) / 864e5) + d;
+  // วันล่าสุดที่แต่ละคนอยู่จุดทีมประจำ (จากทุกสัปดาห์ก่อนหน้า ไม่จำกัดจำนวนสัปดาห์)
+  function buildRotationLast(state, key) {
+    const last = {};
+    const rot = rotationStations(state).map(s => s.id);
+    if (!rot.length) return last;
+    Object.keys(state.weeks).filter(k => k < key && state.weeks[k].plan).forEach(k => {
+      forEachActiveDay(state.weeks[k], (d, plan) => markRotation(last, rot, plan, dayNumOf(k, d)));
+    });
+    return last;
+  }
+  function markRotation(last, rot, plan, num) {
+    rot.forEach(sid => (plan.assign[sid] || []).forEach(pid => {
+      const k = sid + '|' + pid;
+      if (!(last[k] >= num)) last[k] = num;
+    }));
+  }
+  // เลือกคนสำหรับจุดทีมประจำ 1 วัน
+  //   1) คู่ที่มาครบทั้งคู่ และ "ไม่ได้อยู่นานที่สุด" (เท่ากัน → ตามลำดับในรายการ)
+  //   2) ถ้ายังไม่ครบจำนวน เติมจากคนในทีมที่มา (ไม่ได้อยู่นานที่สุดก่อน)
+  function pickRotation(state, week, d, ctx, st) {
+    const pairs = pairsOf(state, st);
+    const lastOf = id => { const v = ctx.rotLast[st.id + '|' + id]; return v === undefined ? -Infinity : v; };
+    const here = id => !isLeave(week, id, d);
+    const want = Math.max(1, +st.ideal || 2);
+    const full = pairs.map((p, i) => ({ p, i, last: Math.max(...p.map(lastOf)) }))
+      .filter(x => x.p.every(here))
+      .sort((a, b) => (a.last - b.last) || a.i - b.i);
+    const chosen = full.length ? full[0].p.slice(0, Math.max(want, +st.max || want)) : [];
+    const order = [];
+    pairs.forEach(p => p.forEach(id => order.push(id)));
+    const singles = order.filter(id => here(id) && !chosen.includes(id))
+      .sort((a, b) => (lastOf(a) - lastOf(b)) || order.indexOf(a) - order.indexOf(b));
+    while (chosen.length < want && singles.length) chosen.push(singles.shift());
+    return { ids: chosen, fullPair: full.length ? full[0].i : -1 };
   }
   function absorb(ctx, plan) {
     const prev = {};
@@ -281,8 +340,16 @@
     const sts = enabledStations(state);
     const plan = { assign: {}, standby: [], notes: [] };
     sts.forEach(s => { plan.assign[s.id] = []; });
-    const avail = availableOn(state, week, d);
+    const avail = mainAvailableOn(state, week, d);   // ทีมประจำจุดไม่ไปจุดอื่น
     const used = new Set();
+
+    // 0) ทีมประจำจุด (วนเป็นคู่)
+    for (const st of rotationStations(state)) {
+      const r = pickRotation(state, week, d, ctx, st);
+      plan.assign[st.id] = r.ids;
+      if (r.fullPair < 0 && r.ids.length) plan.notes.push(`${st.name}: ไม่มีคู่ที่มาครบ → ใช้ ${r.ids.map(id => (state.members.find(m => m.id === id) || {}).name).join(', ')}`);
+      if (r.ids.length < (+st.min || 0)) plan.notes.push(`${st.name}: คนในทีมมาไม่พอ (${r.ids.length}/${st.min})`);
+    }
 
     // 1) เวรบริหาร
     const execSt = sts.find(s => s.type === 'exec');
@@ -353,7 +420,8 @@
     //    ช่องบังคับ = ขั้นต่ำ + ปกติ (จำนวนตายตัว)
     //    ช่องเสริม  = ที่ว่างเกิน "ปกติ" (เช่น สายเฉื่อยคนที่ 2–6) ให้ Hungarian เลือกเองว่าจะใช้ช่องไหน
     //                ช่องเสริมลำดับที่ k ของจุดเดียวกันมีค่า k×BAL เพื่อให้กระจายเท่า ๆ กัน
-    const normals = sts.filter(s => s.type === 'normal');
+    const rotIds = new Set(rotationStations(state).map(s => s.id));
+    const normals = sts.filter(s => s.type === 'normal' && !rotIds.has(s.id));
     const rest = pool.filter(m => !used.has(m.id));
     const counts = allocateCounts(normals, rest.length, true);
     const slots = [];   // { sid, extra }
@@ -387,6 +455,8 @@
     const week = state.weeks[key];
     const old = week.plan ? clone(week.plan) : null;
     const ctx = makeCtx(state, buildHistory(state, key), rng || Math.random);
+    ctx.rotLast = buildRotationLast(state, key);
+    const rot = rotationStations(state).map(s => s.id);
     const prevWeek = state.weeks[keyOf(addDays(parseKey(key), -7))];
     if (prevWeek) { const lp = lastActivePlan(prevWeek); if (lp) ctx.prev = posMap(lp); }
     const plan = [];
@@ -397,6 +467,7 @@
       else p = planDay(state, week, d, ctx, mode === 'repair' && old ? old[d] : null);
       plan.push(p);
       absorb(ctx, p);
+      markRotation(ctx.rotLast, rot, p, dayNumOf(key, d));
     }
     week.plan = plan;
     state.members.forEach(m => { week.names[m.id] = m.name; });
@@ -446,10 +517,19 @@
       });
     };
     let shortIdeal = false;
+    const roster = rosterOf(state);
+    const rotIds = new Set(rotationStations(state).map(s => s.id));
     for (const s of enabledStations(state)) {
       const ms = (plan.assign[s.id] || []).map(id => check(id, s.name, s.id)).filter(Boolean);
       const valid = ms.filter(m => !isLeave(week, m.id, d));
       const n = valid.length;
+      if (rotIds.has(s.id)) {
+        valid.forEach(m => { if (roster[m.id] !== s.id) E(`${m.name} ไม่ได้อยู่ทีมประจำ${s.name}`, s.id); });
+      } else {
+        valid.forEach(m => {
+          if (roster[m.id]) { const rs = stationById(state, roster[m.id]); E(`${m.name} อยู่ทีมประจำ${rs ? rs.name : ''} ไม่ควรอยู่${s.name}`, s.id); }
+        });
+      }
       if (s.type === 'exec') {
         if (n < 1) E(`ไม่มีคนอยู่${s.name}`, s.id);
         if (n > 1) Wn(`${s.name}มีมากกว่า 1 คน`, s.id);
@@ -472,11 +552,11 @@
         colorCheck(valid, s);
       } else {
         if (n < s.min) E(`${s.name} มี ${n} คน (ต้องมีอย่างน้อย ${s.min})`, s.id);
-        else if (n < s.ideal) { Wn(`${s.name} มี ${n} คน (ปกติ ${s.ideal})`, s.id); shortIdeal = true; }
+        else if (n < s.ideal) { Wn(`${s.name} มี ${n} คน (ปกติ ${s.ideal})`, s.id); if (!rotIds.has(s.id)) shortIdeal = true; }
         if (n > s.max) Wn(`${s.name} มี ${n} คน เกินสูงสุด ${s.max}`, s.id);
       }
     }
-    const standbyValid = (plan.standby || []).map(id => check(id, 'สำรอง', 'standby')).filter(m => m && !isLeave(week, m.id, d));
+    const standbyValid = (plan.standby || []).map(id => check(id, 'สำรอง', 'standby')).filter(m => m && !isLeave(week, m.id, d) && !roster[m.id]);
     if (shortIdeal && standbyValid.length && state.settings.execJoinNormal) {
       Wn(`มีคนสำรองว่าง (${standbyValid.map(m => m.name).join(', ')}) แต่บางจุดยังขาดคน`, 'standby');
     }
@@ -485,7 +565,7 @@
       const st = stationById(state, sid);
       Wn(`มีคนอยู่ในจุดที่ถูกปิด/ลบไปแล้ว${st ? ' (' + st.name + ')' : ''}`);
     }
-    const missing = availableOn(state, week, d).filter(m => !seen[m.id]);
+    const missing = mainAvailableOn(state, week, d).filter(m => !seen[m.id]);
     if (missing.length) Wn(`ยังไม่ถูกลงตาราง: ${missing.map(m => m.name).join(', ')}`);
     return out;
   }
@@ -495,6 +575,7 @@
     keyOf, parseKey, addDays, mondayOf, weeksBetween, clone,
     emptyWeek, normalizeWeek,
     isLeave, leaveNote, defaultUniform, uniformOf, availableOn, dayIsAllColor,
+    pairsOf, rotationStations, rosterOf, mainAvailableOn, dayNumOf,
     enabledStations, stationById,
     forEachActiveDay, forEachPos, posMap, positionOf, removeEverywhere, replaceInPlan, moveInPlan,
     suggestExec, hungarian, allocateCounts, planDay, planWeek, diffPlans, validateDay

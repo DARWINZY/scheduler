@@ -43,9 +43,20 @@
         const def = DF.STATIONS.find(x => x.id === st.id);
         if (st.priority === undefined) st.priority = def && def.priority ? def.priority : 2;
         if (st.lanes === undefined) st.lanes = !!(def && def.lanes);
-        if (def && DF.OLD_NAMES[st.id] === st.name) st.name = def.name;
       });
       s.stations = s.stations.map((st, i) => ({ st, i })).sort((a, b) => (rank(a.st.id) - rank(b.st.id)) || a.i - b.i).map(x => x.st);
+    }
+    // ชื่อจุดแบบเก่า → ชื่อปัจจุบัน (เช่น ประตู3 → ประตู4)
+    s.stations.forEach(st => {
+      const def = DF.STATIONS.find(x => x.id === st.id);
+      if (def && (DF.OLD_NAMES[st.id] || []).includes(st.name)) st.name = def.name;
+    });
+    // v2: ทีมประจำประตู4 (12 คน วนเป็นคู่) + แยกชื่อ ฟ้า/5 กับ ฟ้า/8
+    if (!(s.version >= 2)) {
+      const fa = s.members.filter(m => m.name === 'ฟ้า');
+      if (fa.length === 1 && fa[0].cls === '5/5') fa[0].name = 'ฟ้า/5';
+      if (!s.stations.some(st => Array.isArray(st.pairs) && st.pairs.length)) DF.addTeam(s.members, s.stations);
+      s.version = 2;
     }
     s.settings = Object.assign({}, d.settings, s.settings || {});
     s.weeks = s.weeks || {};
@@ -90,9 +101,27 @@
   };
   const allClasses = () => [...new Set([...Object.keys(state.classes), ...state.members.map(m => m.cls).filter(Boolean)])].sort(clsCmp);
   const genderTag = g => `<span class="tag ${g === 'M' ? 'tag--m' : 'tag--f'}">${g === 'M' ? 'ช' : 'ญ'}</span>`;
-  const needMin = () => S.enabledStations(state).reduce((a, s) => a + (+s.min || 0), 0);
-  const needIdeal = () => S.enabledStations(state).reduce((a, s) => a + (+s.ideal || 0), 0);
+  // ทีมประจำจุด (เวรวนเป็นคู่)
+  const rotIds = () => S.rotationStations(state).map(s => s.id);
+  const isRot = sid => rotIds().includes(sid);
+  const mainStations = () => S.enabledStations(state).filter(s => !isRot(s.id));
+  const needMin = () => mainStations().reduce((a, s) => a + (+s.min || 0), 0);
+  const needIdeal = () => mainStations().reduce((a, s) => a + (+s.ideal || 0), 0);
+  function pairIndexOf(id) {
+    for (const st of S.rotationStations(state)) {
+      const ps = S.pairsOf(state, st);
+      for (let i = 0; i < ps.length; i++) if (ps[i].includes(id)) return { st, i };
+    }
+    return null;
+  }
+  function cleanPairs(ids) {
+    state.stations.forEach(st => {
+      if (!Array.isArray(st.pairs)) return;
+      st.pairs = st.pairs.map(p => (p || []).filter(x => !ids.includes(x))).filter(p => p.length);
+    });
+  }
   function rangeText(s) {
+    if (isRot(s.id)) return `${s.ideal} คน · ทีมประจำ วนเป็นคู่`;
     if (s.type === 'exec') return '1 คน · ฝ่ายบริหาร';
     if (s.type === 'mc') return '2 คน · คู่ที่กำหนด';
     if (s.type === 'flag') return '2 คน · ชาย–หญิง ชุดเดียวกัน';
@@ -155,7 +184,14 @@
     h += `<span class="spacer"></span><button class="btn btn--sm" data-act="all-on">มีเวรทุกวัน</button><button class="btn btn--sm" data-act="all-off">ไม่มีเวรทั้งสัปดาห์</button></div></section>`;
 
     const classes = allClasses();
-    const rows = state.members.map((m, i) => ({ m, i })).sort((a, b) => clsCmp(a.m.cls, b.m.cls) || a.i - b.i).map(x => x.m);
+    const roster = S.rosterOf(state);
+    const rows = state.members.map((m, i) => ({ m, i })).filter(x => !roster[x.m.id]).sort((a, b) => clsCmp(a.m.cls, b.m.cls) || a.i - b.i).map(x => x.m);
+    // ทีมประจำจุด ต่อท้าย เรียงตามคู่
+    const teamRows = [];
+    S.rotationStations(state).forEach(st => {
+      teamRows.push({ head: st });
+      S.pairsOf(state, st).forEach((p, i) => p.forEach(pid => teamRows.push({ m: member(pid), pair: i + 1 })));
+    });
     h += `<section class="card"><h2>3. ชุดที่ใส่ และการลา</h2>
       <p class="muted">ค่าเริ่มต้นมาจากตารางวันใส่พละของแต่ละห้อง (ตัวเลือกที่มี • คือค่าตามตาราง) ช่องที่ถูกแก้จะมีขอบประ วันพิเศษ เช่น ใส่เสื้อกีฬาสี ตั้งได้ทั้งวันที่หัวคอลัมน์ หรือตั้งรายห้อง/รายคน</p>
       <div class="row qa">
@@ -173,10 +209,15 @@
         <select class="bulk" data-act="day-bulk" data-d="${d}"><option value="">ตั้งทั้งวัน…</option><option value="default">↺ ตามตารางห้อง</option><option value="student">ทุกคนชุดนักเรียน</option><option value="pe">ทุกคนชุดพละ</option><option value="color">ทุกคนเสื้อกีฬาสี</option><option value="clearleave">ยกเลิกการลาทั้งวัน</option></select>`}</th>`;
     }
     h += '</tr></thead><tbody>';
-    for (const m of rows) {
+    for (const row of rows.map(m => ({ m })).concat(teamRows)) {
+      if (row.head) {
+        h += `<tr class="grp-row"><td class="sticky-col" colspan="6"><b>ทีมประจำ ${esc(row.head.name)}</b> <span class="muted">· อยู่แค่${esc(row.head.name)} วนกันทีละคู่ · ไม่นับในจำนวนคนด้านล่าง</span></td></tr>`;
+        continue;
+      }
+      const m = row.m;
       const allLeave = [0, 1, 2, 3, 4].every(d => S.isLeave(week, m.id, d));
-      h += `<tr><td class="sticky-col"><div class="pname">${esc(m.name)} ${genderTag(m.gender)}</div>
-        <div class="psub">${esc(m.cls) || '—'}${m.role === 'exec' ? ' · บริหาร' : ''}${m.mc ? ' · ' + MC_LABEL[m.mc] : ''}
+      h += `<tr class="${row.pair ? 'team-row' + (row.pair % 2 ? ' team-row--odd' : '') : ''}"><td class="sticky-col"><div class="pname">${esc(m.name)} ${genderTag(m.gender)}</div>
+        <div class="psub">${row.pair ? `คู่ที่ ${row.pair}` : (esc(m.cls) || '—')}${m.role === 'exec' ? ' · บริหาร' : ''}${m.mc ? ' · ' + MC_LABEL[m.mc] : ''}
         <button class="linkbtn" data-act="leave-week" data-id="${m.id}">${allLeave ? 'ยกเลิกลา' : 'ลาทั้งสัปดาห์'}</button></div></td>`;
       for (let d = 0; d < 5; d++) {
         const leave = S.isLeave(week, m.id, d);
@@ -198,14 +239,20 @@
     const nMin = needMin(), nIdeal = needIdeal();
     for (let d = 0; d < 5; d++) {
       if (week.dayOff[d]) { h += '<td class="dayoff muted">ไม่มีเวร</td>'; continue; }
-      const av = S.availableOn(state, week, d);
+      const av = S.mainAvailableOn(state, week, d);
+      const nMain = state.members.filter(m => !roster[m.id]).length;
       const men = av.filter(m => m.gender === 'M').length;
       const color = av.filter(m => S.uniformOf(state, week, m, d) === 'color').length;
       const cls = av.length < nMin ? 'text-err' : av.length < nIdeal ? 'text-warn' : 'text-ok';
-      h += `<td><b class="${cls}">มา ${av.length}</b> · ลา ${state.members.length - av.length}<br><span class="muted">ชาย ${men} · หญิง ${av.length - men}${color ? ` · กีฬาสี ${color}` : ''}</span></td>`;
+      const team = S.rotationStations(state).map(st => {
+        const ids = Object.keys(roster).filter(x => roster[x] === st.id);
+        const here = ids.filter(x => !S.isLeave(week, x, d)).length;
+        return `<br><span class="${here < st.min ? 'text-err' : 'muted'}">ทีม${esc(st.name)} มา ${here}/${ids.length}</span>`;
+      }).join('');
+      h += `<td><b class="${cls}">มา ${av.length}</b> · ลา ${nMain - av.length}<br><span class="muted">ชาย ${men} · หญิง ${av.length - men}${color ? ` · กีฬาสี ${color}` : ''}</span>${team}</td>`;
     }
     h += `</tr></tfoot></table></div>
-      <p class="muted">ต้องการอย่างน้อย ${nMin} คนต่อวัน (ปกติ ${nIdeal} คน) ถ้าคนมาเกินนี้ จะเพิ่มคนที่สายเฉื่อยจนเต็ม</p>
+      <p class="muted">สมาชิกหลักต้องมาอย่างน้อย ${nMin} คนต่อวัน (ปกติ ${nIdeal} คน) ถ้าคนมาเกินนี้ จะเพิ่มคนที่สายเฉื่อยจนเต็ม${rotIds().length ? ` · ${S.rotationStations(state).map(st => esc(st.name)).join(', ')} ใช้ทีมประจำแยกต่างหาก` : ''}</p>
     </section>
     <div class="row row--end"><button class="btn btn--pri" data-act="goto" data-tab="schedule">ไปหน้าตารางเวร →</button></div>`;
     return h;
@@ -295,12 +342,14 @@
   }
   function diffLines(week, changes) {
     const lines = [];
+    const roster = S.rosterOf(state);
     for (const c of changes) {
       if (c.type === 'new') { lines.push({ d: c.d, text: 'จัดเวรวันนี้ใหม่ทั้งวัน' }); continue; }
       if (c.type === 'removed') { lines.push({ d: c.d, text: 'ยกเลิกเวรวันนี้' }); continue; }
       for (const x of c.list) {
-        const to = x.to ? stationName(x.to) : (S.isLeave(week, x.id, c.d) ? 'ลา' : 'ไม่อยู่ในตาราง');
-        const from = x.from ? stationName(x.from) : '—';
+        const off = roster[x.id] ? 'ไม่ได้เวรวันนี้' : 'ไม่อยู่ในตาราง';   // ทีมประจำจุดไม่ได้อยู่ทุกวัน
+        const to = x.to ? stationName(x.to) : (S.isLeave(week, x.id, c.d) ? 'ลา' : off);
+        const from = x.from ? stationName(x.from) : (roster[x.id] ? 'ไม่ได้เวร' : '—');
         lines.push({ d: c.d, text: `${nameOf(x.id, week)}: ${from} → ${to}` });
       }
     }
@@ -440,6 +489,9 @@
   function eligible(week, d, sid, x, partnerIds) {
     const s = S.stationById(state, sid);
     if (!s || sid === 'standby') return true;
+    const roster = S.rosterOf(state);
+    if (isRot(sid)) return roster[x.id] === sid;
+    if (roster[x.id]) return false;
     const allColor = S.dayIsAllColor(state, week, d);
     const colorOk = allColor || S.uniformOf(state, week, x, d) !== 'color';
     const partners = partnerIds.map(member).filter(Boolean);
@@ -516,7 +568,9 @@
   /* ───────── แท็บรายชื่อ ───────── */
   function renderMembersTab() {
     const ms = state.members;
+    const roster = S.rosterOf(state);
     const men = ms.filter(m => m.gender === 'M').length;
+    const menMain = ms.filter(m => m.gender === 'M' && !roster[m.id]).length;
     const execs = ms.filter(m => m.role === 'exec');
     const A = ms.filter(m => m.mc === 'A'), B = ms.filter(m => m.mc === 'B');
     const classes = allClasses();
@@ -524,15 +578,17 @@
     const dup = ms.map(m => m.name).filter((n, i, a) => a.indexOf(n) !== i);
     let h = `<section class="card"><h2>รายชื่อสภานักเรียน (${ms.length} คน)</h2>
       <p class="muted">ชาย ${men} · หญิง ${ms.length - men} · ฝ่ายบริหาร ${execs.length} (${esc(execs.map(m => m.name).join(', ') || '—')}) · พิธีกรกลุ่มหลัก ${A.length} (${esc(A.map(m => m.name).join(', ') || '—')}) · กลุ่มคู่ ${B.length} (${esc(B.map(m => m.name).join(', ') || '—')})</p>
-      <p class="muted">พิธีกร = กลุ่มหลัก 1 คน คู่กับกลุ่มคู่ 1 คนเสมอ · ลำดับวนเวรบริหารเรียงตามลำดับในตารางนี้</p>`;
+      <p class="muted">พิธีกร = กลุ่มหลัก 1 คน คู่กับกลุ่มคู่ 1 คนเสมอ · ลำดับวนเวรบริหารเรียงตามลำดับในตารางนี้</p>
+      ${S.rotationStations(state).map(st => `<p class="muted">ทีมประจำ<b>${esc(st.name)}</b> ${Object.keys(roster).filter(x => roster[x] === st.id).length} คน (ป้าย <span class="tag tag--team">${esc(st.name)}</span>) อยู่แค่${esc(st.name)} · จัดคู่ได้ที่แท็บตั้งค่า</p>`).join('')}`;
     if (noCls.length) h += `<p class="text-warn">ห้อง ${esc(noCls.join(', '))} ยังไม่มีตารางวันใส่พละ (จะถือว่าใส่ชุดนักเรียนทุกวัน) ตั้งได้ที่แท็บตั้งค่า</p>`;
     if (dup.length) h += `<p class="text-warn">มีชื่อซ้ำ: ${esc([...new Set(dup)].join(', '))} ควรเติมห้องหรือเลขกำกับเพื่อไม่ให้สับสน</p>`;
-    if (men === 0 && ms.length) h += '<p class="text-err">ไม่มีสมาชิกชาย จะจัดเชิญธง (ชาย–หญิง) ไม่ได้</p>';
+    if (menMain === 0 && ms.length) h += '<p class="text-err">ไม่มีสมาชิกชาย (นอกทีมประจำจุด) จะจัดเชิญธง (ชาย–หญิง) ไม่ได้</p>';
     h += `<datalist id="clsList">${classes.map(c => `<option value="${esc(c)}">`).join('')}</datalist>
       <div class="table-wrap"><table class="members"><thead><tr><th>#</th><th>ชื่อเล่น</th><th>เพศ</th><th>ห้อง</th><th>ตำแหน่ง</th><th>พิธีกร</th><th></th></tr></thead><tbody>`;
     ms.forEach((m, i) => {
+      const rs = roster[m.id] ? S.stationById(state, roster[m.id]) : null;
       h += `<tr><td class="muted">${i + 1}</td>
-        <td><input type="text" value="${esc(m.name)}" data-act="mem-field" data-id="${m.id}" data-f="name"></td>
+        <td class="nowrap"><input type="text" value="${esc(m.name)}" data-act="mem-field" data-id="${m.id}" data-f="name">${rs ? ` <span class="tag tag--team">${esc(rs.name)}</span>` : ''}</td>
         <td><select data-act="mem-field" data-id="${m.id}" data-f="gender"><option value="F" ${m.gender === 'F' ? 'selected' : ''}>หญิง</option><option value="M" ${m.gender === 'M' ? 'selected' : ''}>ชาย</option></select></td>
         <td><input type="text" class="w-cls" list="clsList" value="${esc(m.cls)}" data-act="mem-field" data-id="${m.id}" data-f="cls"></td>
         <td><select data-act="mem-field" data-id="${m.id}" data-f="role"><option value="normal" ${m.role !== 'exec' ? 'selected' : ''}>สมาชิก</option><option value="exec" ${m.role === 'exec' ? 'selected' : ''}>ฝ่ายบริหาร</option></select></td>
@@ -586,7 +642,7 @@
       const fixed = s.type !== 'normal';
       h += `<tr class="${s.enabled === false ? 'row-off' : ''}"><td><input type="checkbox" data-act="st-field" data-id="${s.id}" data-f="enabled" ${s.enabled !== false ? 'checked' : ''}></td>
         <td><input type="text" value="${esc(s.name)}" data-act="st-field" data-id="${s.id}" data-f="name"></td>
-        <td class="muted">${TYPE_LABEL[s.type]}</td>
+        <td class="muted">${isRot(s.id) ? 'ทีมประจำ (วนคู่)' : TYPE_LABEL[s.type]}</td>
         <td>${fixed ? '<span class="muted">ก่อนสุด</span>' : `<input type="number" class="w-num" min="1" max="9" value="${s.priority || 2}" data-act="st-field" data-id="${s.id}" data-f="priority">`}</td>
         ${['min', 'ideal', 'max'].map(f => `<td><input type="number" class="w-num" min="0" max="30" value="${s[f]}" data-act="st-field" data-id="${s.id}" data-f="${f}" ${fixed ? 'disabled' : ''}></td>`).join('')}
         <td>${fixed ? '' : `<input type="checkbox" data-act="st-field" data-id="${s.id}" data-f="lanes" ${s.lanes ? 'checked' : ''}>`}</td>
@@ -594,6 +650,7 @@
         <td class="nowrap"><button class="iconbtn" data-act="st-up" data-id="${s.id}">↑</button><button class="iconbtn" data-act="st-down" data-id="${s.id}">↓</button>${fixed ? '' : `<button class="iconbtn iconbtn--danger" data-act="st-del" data-id="${s.id}">ลบ</button>`}</td></tr>`;
     });
     h += `</tbody></table></div><div class="row"><button class="btn btn--sm" data-act="st-add">+ เพิ่มจุดเวรทั่วไป</button></div></section>`;
+    h += renderTeamCard();
 
     const classes = Object.keys(state.classes).sort(clsCmp);
     h += `<section class="card"><h2>วันใส่ชุดพละของแต่ละห้อง</h2>
@@ -617,6 +674,26 @@
     return h;
   }
 
+  function renderTeamCard() {
+    const teamSts = state.stations.filter(s => Array.isArray(s.pairs));
+    const memberOpts = sel => `<option value="">—</option>` + state.members.map(m => `<option value="${m.id}" ${m.id === sel ? 'selected' : ''}>${esc(m.name)}</option>`).join('');
+    let h = `<section class="card"><h2>ทีมประจำจุด (เวรวนเป็นคู่)</h2>
+      <p class="muted">คนในทีมจะอยู่แค่จุดนี้ ไม่ถูกจัดไปจุดอื่น (และไม่นับในจำนวนคนของจุดอื่น) · แต่ละวันระบบเลือก <b>คู่ที่ไม่ได้อยู่นานที่สุด</b> (ครั้งแรกเริ่มจากคู่ที่ 1 ตามลำดับ) ถ้ามีคนในคู่ลา คู่ถัดไปขึ้นแทน แล้วคู่ที่ถูกข้ามจะได้ขึ้นวันถัดไป · ถ้าไม่มีคู่ไหนมาครบ จะจับคนที่มาจากคนละคู่ให้อยู่ด้วยกัน</p>`;
+    teamSts.forEach(st => {
+      const pairs = st.pairs;
+      h += `<h3>${esc(st.name)} <span class="muted">(${pairs.length} คู่)</span></h3>
+        <div class="table-wrap"><table class="members"><thead><tr><th>คู่ที่</th><th>คนที่ 1</th><th>คนที่ 2</th><th></th></tr></thead><tbody>
+        ${pairs.map((p, i) => `<tr><td><b>${i + 1}</b></td>${[0, 1].map(j => `<td><select data-act="pair-set" data-sid="${st.id}" data-i="${i}" data-j="${j}">${memberOpts(p[j])}</select></td>`).join('')}
+          <td class="nowrap"><button class="iconbtn" data-act="pair-up" data-sid="${st.id}" data-i="${i}">↑</button><button class="iconbtn" data-act="pair-down" data-sid="${st.id}" data-i="${i}">↓</button><button class="iconbtn iconbtn--danger" data-act="pair-del" data-sid="${st.id}" data-i="${i}">ลบ</button></td></tr>`).join('')}
+        </tbody></table></div>
+        <div class="row"><button class="btn btn--sm" data-act="pair-add" data-sid="${st.id}">+ เพิ่มคู่</button><span class="spacer"></span><button class="btn btn--sm btn--danger-o" data-act="team-off" data-sid="${st.id}">เลิกใช้ทีมประจำที่${esc(st.name)} (กลับเป็นจุดทั่วไป)</button></div>`;
+    });
+    const free = state.stations.filter(s => s.type === 'normal' && !Array.isArray(s.pairs));
+    if (free.length) h += `<div class="row"><select id="team-st">${free.map(s => `<option value="${s.id}">${esc(s.name)}</option>`).join('')}</select><button class="btn btn--sm" data-act="team-on">ตั้งทีมประจำจุดนี้</button></div>`;
+    h += `<p class="muted">เพิ่มชื่อคนใหม่ได้ที่แท็บรายชื่อสภาก่อน แล้วค่อยเลือกในตารางนี้ · เปลี่ยนแล้วกด <b>ปรับแก้ตามเงื่อนไขล่าสุด</b> ในหน้าตารางเวร</p></section>`;
+    return h;
+  }
+
   /* ───────── แท็บวิธีใช้ ───────── */
   function renderHelpTab() {
     return `<section class="card prose"><h2>วิธีใช้ทุกสัปดาห์</h2><ol>
@@ -630,6 +707,8 @@
       <li>ตารางที่จัดแล้วจะถูกใช้เป็นประวัติ เพื่อให้สัปดาห์ถัดไปไม่ซ้ำที่เดิม</li></ol></section>
     <section class="card prose"><h2>ระบบจัดเวรยังไง</h2>
       <p>ระบบจัดทีละวัน ตั้งแต่จันทร์ถึงศุกร์ แต่ละวันมี 3 ขั้น</p>
+      <h3>ก่อนเริ่ม · ทีมประจำประตู4</h3>
+      <p>12 คนที่ตั้งเป็นทีมประจำ (6 คู่) อยู่แค่ประตู4 วันละ 1 คู่ ไม่ถูกจัดไปจุดอื่น ระบบเลือก <b>คู่ที่ไม่ได้อยู่นานที่สุด</b> เสมอ จึงวนคู่ 1 → 2 → … → 6 → 1 ต่อเนื่องข้ามสัปดาห์ (ทุกคู่ได้เท่ากัน คู่ละ 5 ครั้งใน 6 สัปดาห์) ถ้าวันไหนมีคนในคู่ลา คู่ถัดไปขึ้นแทน และคู่ที่ถูกข้ามได้ขึ้นวันถัดไปทันที ไม่เสียรอบ ถ้าไม่มีคู่ไหนมาครบ จะจับคนที่มาจากคนละคู่ให้อยู่ด้วยกัน แก้คู่ได้ที่แท็บตั้งค่า</p>
       <h3>ขั้นที่ 1 · เวรบริหาร</h3>
       <p>ใช้คนที่ฝ่ายบริหารเลือกไว้ทั้งสัปดาห์ ถ้าวันไหนคนนั้นลา จะเลือกฝ่ายบริหารคนอื่นที่ว่าง โดยเลือกคนที่อยู่เวรบริหารมาน้อยกว่า</p>
       <h3>ขั้นที่ 2 · พิธีกร และเชิญธง (เลือกพร้อมกัน)</h3>
@@ -776,12 +855,14 @@
         if (!m || !confirm(`ลบ ${m.name} ออกจากรายชื่อ?`)) return;
         snapshotNames([id]);
         state.members = state.members.filter(x => x.id !== id);
+        cleanPairs([id]);
         toast(`ลบ ${m.name} แล้ว ถ้าสัปดาห์นี้จัดเวรไว้แล้ว ให้กดปรับแก้`, 'ok');
         break;
       }
       case 'mem-del-all':
         if (!confirm('ลบรายชื่อสมาชิกทั้งหมด?')) return;
         snapshotNames(state.members.map(m => m.id));
+        cleanPairs(state.members.map(m => m.id));
         state.members = [];
         break;
       case 'imp-append': case 'imp-replace': {
@@ -790,6 +871,7 @@
         if (act === 'imp-replace') {
           if (!confirm(`แทนที่รายชื่อเดิมทั้งหมดด้วย ${r.members.length} คนใหม่?\n(ประวัติตารางเก่ายังเก็บไว้)`)) return;
           snapshotNames(state.members.map(m => m.id));
+          cleanPairs(state.members.map(m => m.id));
           state.members = [];
         }
         r.members.forEach(x => state.members.push({ id: DF.uid(), name: x.name, gender: x.gender, cls: x.cls, role: 'normal', mc: '' }));
@@ -805,6 +887,21 @@
         state.stations = state.stations.filter(x => x.id !== id);
         break;
       }
+      case 'pair-up': case 'pair-down': {
+        const st = S.stationById(state, t.dataset.sid), i = +t.dataset.i, j = i + (act === 'pair-up' ? -1 : 1);
+        if (j < 0 || j >= st.pairs.length) return;
+        [st.pairs[i], st.pairs[j]] = [st.pairs[j], st.pairs[i]];
+        break;
+      }
+      case 'pair-del': { const st = S.stationById(state, t.dataset.sid); st.pairs.splice(+t.dataset.i, 1); break; }
+      case 'pair-add': { const st = S.stationById(state, t.dataset.sid); st.pairs.push([]); break; }
+      case 'team-off': {
+        const st = S.stationById(state, t.dataset.sid);
+        if (!confirm(`เลิกใช้ทีมประจำที่ ${st.name}? คนในทีมจะกลับไปเป็นสมาชิกทั่วไป ถูกจัดไปจุดอื่นได้`)) return;
+        delete st.pairs;
+        break;
+      }
+      case 'team-on': { const st = S.stationById(state, $('#team-st').value); if (st) st.pairs = [[]]; break; }
       case 'st-add': state.stations.push({ id: 's' + DF.uid(), name: 'จุดใหม่', type: 'normal', min: 1, ideal: 1, max: 1, group: '', enabled: true, priority: 2, lanes: false }); break;
       case 'cls-add': {
         const c = $('#new-cls-name').value.replace(/\s/g, '');
@@ -888,6 +985,15 @@
         if (t.checked && i < 0) arr.push(d);
         if (!t.checked && i >= 0) arr.splice(i, 1);
         arr.sort();
+        break;
+      }
+      case 'pair-set': {
+        const st = S.stationById(state, t.dataset.sid), i = +t.dataset.i, j = +t.dataset.j, v = t.value;
+        const cur = [(st.pairs[i] || [])[0] || '', (st.pairs[i] || [])[1] || ''];
+        cur[j] = v;
+        // คนหนึ่งอยู่ได้คู่เดียว: เอาออกจากคู่อื่นก่อน
+        if (v) state.stations.forEach(x => { if (Array.isArray(x.pairs)) x.pairs = x.pairs.map(q => (q || []).filter(y => y !== v)); });
+        st.pairs[i] = [...new Set(cur.filter(Boolean))];
         break;
       }
       case 'set-execJoin': state.settings.execJoinNormal = t.checked; break;

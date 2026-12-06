@@ -55,7 +55,7 @@
     // แถว 0: จำนวนคน
     add({ r: 0, c: 0, cs: 2 });
     for (let d = 0; d < 5; d++) {
-      add({ r: 0, c: 2 + d, text: off(d) ? 'ไม่มีเวร' : `${S.availableOn(state, week, d).length} คน`, bold: true, color: off(d) ? theme.offText : theme.text });
+      add({ r: 0, c: 2 + d, text: off(d) ? 'ไม่มีเวร' : `${S.mainAvailableOn(state, week, d).length} คน`, bold: true, color: off(d) ? theme.offText : theme.text });
     }
     // แถว 1: วันที่ + ชื่อวัน
     add({ r: 1, c: 0, cs: 2, text: weekTitle(key), fill: theme.title, color: theme.titleText, bold: true });

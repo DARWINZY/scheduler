@@ -52,7 +52,10 @@
   function checkInvariants(state, week, d, plan) {
     const probs = [];
     const st = S.enabledStations(state);
-    const avail = S.availableOn(state, week, d);
+    const avail = S.mainAvailableOn(state, week, d);   // สมาชิกหลัก (ไม่นับทีมประจำจุด)
+    const roster = S.rosterOf(state);
+    const rot = S.rotationStations(state);
+    const rotIds = rot.map(s => s.id);
     const mem = {}; state.members.forEach(m => { mem[m.id] = m; });
     const uni = m => S.uniformOf(state, week, m, d);
     const allColor = S.dayIsAllColor(state, week, d);
@@ -66,6 +69,20 @@
       if (S.isLeave(week, pid, d)) probs.push(`${nm(state, pid)} ลาแต่ถูกจัด`);
     });
     avail.forEach(m => { if (!seen[m.id]) probs.push(`${m.name} มาแต่ไม่อยู่ในตาราง`); });
+
+    // ทีมประจำจุด: อยู่แค่จุดของตัวเอง / จุดนั้นมีแต่คนในทีม / ได้ครบเท่าที่คนในทีมมา
+    S.forEachPos(plan, (pid, sid) => {
+      if (roster[pid] && roster[pid] !== sid) probs.push(`${nm(state, pid)} (ทีม${roster[pid]}) ไปอยู่ ${sid}`);
+      if (rotIds.includes(sid) && roster[pid] !== sid) probs.push(`${nm(state, pid)} ไม่ใช่ทีมแต่อยู่ ${sid}`);
+    });
+    rot.forEach(s => {
+      const here = Object.keys(roster).filter(x => roster[x] === s.id && !S.isLeave(week, x, d)).length;
+      const n = (plan.assign[s.id] || []).length;
+      if (n !== Math.min(here, s.ideal)) probs.push(`${s.name} มี ${n} คน (ทีมมา ${here})`);
+      const pairs = S.pairsOf(state, s);
+      const fullOk = pairs.some(pr => pr.every(x => !S.isLeave(week, x, d)));
+      if (fullOk && !pairs.some(pr => pr.length === n && pr.every(x => plan.assign[s.id].includes(x)))) probs.push(`${s.name} มีคู่ที่มาครบ แต่ไม่ได้จัดเป็นคู่`);
+    });
 
     const execIds = plan.assign.exec || [];
     if (avail.some(m => m.role === 'exec') && execIds.length !== 1) probs.push('มีฝ่ายบริหารว่างแต่เวรบริหารไม่ใช่ 1 คน');
@@ -95,7 +112,7 @@
     if (!fl.length && flagPairs.length && !mcPairs.length) probs.push('จัดเชิญธงได้แต่ปล่อยว่าง');
 
     // จุดทั่วไป: ถ้าคนพอ ต้องได้ขั้นต่ำครบทุกจุด และไม่มีจุดไหนเกินสูงสุด
-    const normals = st.filter(s => s.type === 'normal');
+    const normals = st.filter(s => s.type === 'normal' && !rotIds.includes(s.id));
     const restCount = normals.reduce((a, s) => a + (plan.assign[s.id] || []).length, 0) + plan.standby.length;
     const sumMin = normals.reduce((a, s) => a + s.min, 0);
     normals.forEach(s => {
@@ -121,11 +138,11 @@
     for (let d = 0; d < 5; d++) t.eq(checkInvariants(s, w, d, w.plan[d]), [], `${DAYS[d]} ผ่านกฎทุกข้อ`);
     t.showWeek(s, w);
   });
-  test('พื้นฐาน', 'จำนวนคนต่อจุดตามที่กำหนด (25 คน)', (t) => {
+  test('พื้นฐาน', 'จำนวนคนต่อจุดตามที่กำหนด (25 คน + ทีมประตู4 12 คน)', (t) => {
     const s = setup(); const w = newWeek(s, KEY);
     S.planWeek(s, KEY, 'fresh', seeded(2));
     const p = w.plan[0], c = sid => p.assign[sid].length;
-    t.eq([c('gate1'), c('gate2'), c('gate3')], [2, 2, 2], 'ประตู 1/2/3 จุดละ 2 คน');
+    t.eq([c('gate1'), c('gate2'), c('gate3')], [2, 2, 2], 'ประตู 1/2/4 จุดละ 2 คน');
     t.eq([c('sirindhorn'), c('garage')], [1, 1], 'มุมรักสิรินธร 1, โรงรถ 1');
     t.eq([c('slow9'), c('wcBasket'), c('wc10')], [2, 2, 2], 'อาคาร 9 / ห้องน้ำ ได้ 2 คนตามปกติ');
     t.ok(c('slow5') >= 1 && c('slow5') <= 6 && c('slowDome') >= 1 && c('slowDome') <= 6, `สายเฉื่อยอาคาร 5 = ${c('slow5')}, หลังโดม = ${c('slowDome')} (1–6 คน)`);
@@ -264,19 +281,19 @@
   });
 
   // ── 6. คนไม่พอ
-  test('คนไม่พอ', 'มา 18 คน (พอดีขั้นต่ำ) → อาคาร 9 / ห้องน้ำ ตัดเหลือ 1, สายเฉื่อยจุดละ 1', (t) => {
+  test('คนไม่พอ', 'มา 16 คน (พอดีขั้นต่ำ เพราะประตู4 ใช้ทีมประจำ) → อาคาร 9 / ห้องน้ำ ตัดเหลือ 1, สายเฉื่อยจุดละ 1', (t) => {
     const s = setup(); const w = newWeek(s, KEY);
-    ['ลูกเกด', 'เกรซ', 'พีค', 'ซานต้า', 'เอย', 'โฮป', 'ปูน'].forEach(n => leave(w, id(s, n), [0]));
+    ['ลูกเกด', 'เกรซ', 'พีค', 'ซานต้า', 'เอย', 'โฮป', 'ปูน', 'ม่อน', 'น้ำหนึ่ง'].forEach(n => leave(w, id(s, n), [0]));
     S.planWeek(s, KEY, 'fresh', seeded(14));
     const p = w.plan[0], c = sid => p.assign[sid].length;
-    t.eq(S.availableOn(s, w, 0).length, 18, 'มา 18 คน');
+    t.eq(S.mainAvailableOn(s, w, 0).length, 16, 'มา 16 คน (ไม่นับทีมประตู4)');
     t.eq([c('gate1'), c('gate2'), c('gate3'), c('sirindhorn'), c('garage')], [2, 2, 2, 1, 1], 'จุดที่ "ต้องมี" ได้ครบ');
     t.eq([c('slow9'), c('wcBasket'), c('wc10'), c('slow5'), c('slowDome')], [1, 1, 1, 1, 1], 'จุด 2 คนตัดเหลือ 1, สายเฉื่อยจุดละ 1');
     t.eq(errorsOf(s, w), [], 'ไม่มีข้อผิดพลาด (มีแค่คำเตือนสีเหลือง)');
   });
-  test('คนไม่พอ', 'มา 20 คน → เติมคนที่ 2 ให้อาคาร 9 และห้องน้ำสนามบาสก่อน (ตามลำดับความสำคัญ)', (t) => {
+  test('คนไม่พอ', 'มา 18 คน → เติมคนที่ 2 ให้อาคาร 9 และห้องน้ำสนามบาสก่อน (ตามลำดับความสำคัญ)', (t) => {
     const s = setup(); const w = newWeek(s, KEY);
-    ['ลูกเกด', 'เกรซ', 'พีค', 'ซานต้า', 'เอย'].forEach(n => leave(w, id(s, n), [0]));
+    ['ลูกเกด', 'เกรซ', 'พีค', 'ซานต้า', 'เอย', 'โฮป', 'ปูน'].forEach(n => leave(w, id(s, n), [0]));
     S.planWeek(s, KEY, 'fresh', seeded(15));
     const p = w.plan[0], c = sid => p.assign[sid].length;
     t.eq([c('slow9'), c('wcBasket'), c('wc10'), c('slow5'), c('slowDome')], [2, 2, 1, 1, 1], 'อาคาร 9 = 2, ห้องน้ำสนามบาส = 2, ห้องน้ำอาคาร 10 = 1');
@@ -286,7 +303,7 @@
     s.members.filter(m => !['มาวิน', 'ตังค์', 'ไจ๋', 'ยีนส์', 'พิ้งกี้'].includes(m.name)).slice(0, 13).forEach(m => leave(w, m.id, [0]));
     S.planWeek(s, KEY, 'fresh', seeded(16));
     const p = w.plan[0];
-    t.eq(S.availableOn(s, w, 0).length, 12, 'มา 12 คน');
+    t.eq(S.mainAvailableOn(s, w, 0).length, 12, 'มา 12 คน (ไม่นับทีมประตู4)');
     t.ok(p.assign.exec.length === 1 && p.assign.mc.length === 2 && p.assign.flag.length === 2, 'เวรบริหาร พิธีกร เชิญธง ครบ');
     t.ok(['gate1', 'gate2', 'gate3'].every(g => p.assign[g].length === 2), 'ประตูทั้ง 3 ครบ');
     t.ok(p.notes.some(n => n.startsWith('คนไม่พอ')), 'มีหมายเหตุ: ' + (p.notes.find(n => n.startsWith('คนไม่พอ')) || ''));
@@ -330,23 +347,28 @@
   test('ไม่ซ้ำที่เดิม', '12 สัปดาห์: แต่ละคนได้หมุนครบทุกจุด ไม่กระจุกจุดเดียว', (t) => {
     const s = setup();
     for (let i = 0; i < 12; i++) { newWeek(s, weekKey(i)); S.planWeek(s, weekKey(i), 'fresh', seeded(80 + i)); }
-    const normals = S.enabledStations(s).filter(x => x.type === 'normal');
+    const rotIds = S.rotationStations(s).map(x => x.id);
+    const normals = S.enabledStations(s).filter(x => x.type === 'normal' && !rotIds.includes(x.id));
     const cnt = {};
     for (let i = 0; i < 12; i++) S.forEachActiveDay(s.weeks[weekKey(i)], (d, p) => S.forEachPos(p, (pid, sid) => {
       cnt[pid] = cnt[pid] || {}; cnt[pid][sid] = (cnt[pid][sid] || 0) + 1;
     }));
-    const regular = s.members.filter(m => !m.mc && m.role !== 'exec' && m.gender === 'F');
+    const roster = S.rosterOf(s);
+    const regular = s.members.filter(m => !m.mc && m.role !== 'exec' && m.gender === 'F' && !roster[m.id]);
+    // สัดส่วนเฉลี่ยของแต่ละจุด (สายเฉื่อยรับหลายคน จึงมีสัดส่วนสูงกว่าจุดอื่นโดยธรรมชาติ)
+    const all = {}; let allTot = 0;
+    regular.forEach(m => normals.forEach(st => { const v = (cnt[m.id] || {})[st.id] || 0; all[st.id] = (all[st.id] || 0) + v; allTot += v; }));
     let worst = 0, worstName = '', missing = [];
     regular.forEach(m => {
       const c = cnt[m.id] || {};
       const tot = normals.reduce((a, st) => a + (c[st.id] || 0), 0);
       normals.forEach(st => {
-        const share = (c[st.id] || 0) / tot;
+        const share = (c[st.id] || 0) / tot - all[st.id] / allTot;
         if (share > worst) { worst = share; worstName = `${m.name} @ ${st.name}`; }
         if (!c[st.id]) missing.push(`${m.name} ไม่เคยอยู่ ${st.name}`);
       });
     });
-    t.ok(worst <= 0.2, `สัดส่วนสูงสุดที่คนหนึ่งอยู่จุดเดียว = ${(worst * 100).toFixed(0)}% (${worstName})`);
+    t.ok(worst <= 0.08, `คนที่อยู่จุดเดียวมากเกินค่าเฉลี่ยของจุดนั้นมากที่สุด = +${(worst * 100).toFixed(0)}% (${worstName})`);
     t.eq(missing, [], 'สมาชิกทั่วไปทุกคนได้อยู่ครบทุกจุดใน 12 สัปดาห์');
     let unbalanced = 0, days = 0;
     for (let i = 0; i < 12; i++) S.forEachActiveDay(s.weeks[weekKey(i)], (d, p) => {
@@ -439,6 +461,100 @@
     for (let d = 0; d < 5; d++) t.eq(checkInvariants(s, w, d, w.plan[d]), [], `${DAYS[d]} ผ่านกฎทุกข้อ`);
   });
 
+  // ── 9.5 ทีมประจำประตู4 (12 คน วนเป็นคู่)
+  const PAIRS = D.GATE4_TEAM.map(p => p.map(([n]) => n));
+  const pairNo = (s, ids) => {
+    const nms = names(s, ids).sort().join(',');
+    const i = PAIRS.findIndex(p => p.slice().sort().join(',') === nms);
+    return i < 0 ? names(s, ids).join('+') : i + 1;
+  };
+  function teamWeeks(n, seed, tweak) {
+    const s = setup();
+    for (let i = 0; i < n; i++) {
+      const w = newWeek(s, weekKey(i));
+      if (tweak) tweak(s, w, i);
+      S.planWeek(s, weekKey(i), 'fresh', seeded(seed + i));
+    }
+    return s;
+  }
+  test('ทีมประจำประตู4', 'ทีม 12 คนอยู่แค่ประตู4 และประตู4 มีแต่คนในทีม (6 สัปดาห์)', (t) => {
+    const s = teamWeeks(6, 300);
+    const team = new Set(PAIRS.flat().map(n => id(s, n)));
+    let other = [], outsider = [], wrongCount = 0;
+    for (let i = 0; i < 6; i++) S.forEachActiveDay(s.weeks[weekKey(i)], (d, p) => {
+      S.forEachPos(p, (pid, sid) => {
+        if (team.has(pid) && sid !== 'gate3') other.push(`${nm(s, pid)}@${sid}`);
+        if (!team.has(pid) && sid === 'gate3') outsider.push(nm(s, pid));
+      });
+      if (p.assign.gate3.length !== 2) wrongCount++;
+    });
+    t.eq(other, [], 'คนในทีมไม่ถูกจัดไปจุดอื่น (รวมถึงสำรอง)');
+    t.eq(outsider, [], 'สมาชิกหลักไม่ถูกจัดไปประตู4');
+    t.eq(wrongCount, 0, 'ประตู4 มี 2 คนทุกวัน');
+    t.eq(errorsOf(s, s.weeks[KEY]), [], 'ไม่มีข้อผิดพลาด');
+    t.showWeek(s, s.weeks[KEY]);
+  });
+  test('ทีมประจำประตู4', 'วนตามลำดับคู่: สัปดาห์แรก จ–ศ = คู่ 1–5, สัปดาห์ถัดไป จ = คู่ 6 แล้ววนกลับคู่ 1', (t) => {
+    const s = teamWeeks(2, 310);
+    const w1 = s.weeks[weekKey(0)].plan.map(p => pairNo(s, p.assign.gate3));
+    const w2 = s.weeks[weekKey(1)].plan.map(p => pairNo(s, p.assign.gate3));
+    t.eq(w1, [1, 2, 3, 4, 5], 'สัปดาห์ 1: ' + w1.join(' → '));
+    t.eq(w2, [6, 1, 2, 3, 4], 'สัปดาห์ 2: ' + w2.join(' → '));
+  });
+  test('ทีมประจำประตู4', '6 สัปดาห์ (30 วัน): ทุกคู่ได้เวรเท่ากัน คู่ละ 5 ครั้ง และไม่มีคู่ไหนอยู่ 2 วันติด', (t) => {
+    const s = teamWeeks(6, 320);
+    const cnt = [0, 0, 0, 0, 0, 0], seq = [];
+    for (let i = 0; i < 6; i++) S.forEachActiveDay(s.weeks[weekKey(i)], (d, p) => { const k = pairNo(s, p.assign.gate3); seq.push(k); cnt[k - 1]++; });
+    t.eq(cnt, [5, 5, 5, 5, 5, 5], 'จำนวนครั้งของคู่ 1–6');
+    t.ok(seq.every((x, i) => i === 0 || x !== seq[i - 1]), 'ไม่มีคู่ซ้ำวันติดกัน');
+  });
+  test('ทีมประจำประตู4', 'คนในคู่ลา → คู่ถัดไปขึ้นแทนวันนั้น แล้วคู่ที่ข้ามได้ขึ้นวันถัดไป (ไม่เสียรอบ)', (t) => {
+    const s = setup(); const w = newWeek(s, KEY);
+    leave(w, id(s, 'ธีร์'), [1]);   // คู่ 2 (ใบหม่อน–ธีร์) ลาวันอังคาร
+    S.planWeek(s, KEY, 'fresh', seeded(330));
+    const seq = w.plan.map(p => pairNo(s, p.assign.gate3));
+    t.eq(seq, [1, 3, 2, 4, 5], 'จ–ศ: ' + seq.join(' → '));
+    t.ok(S.positionOf(w.plan[1], id(s, 'ใบหม่อน')) === null, 'วันอังคาร ใบหม่อน (คู่ของคนที่ลา) ไม่ถูกดึงไปจุดอื่น');
+    t.eq(errorsOf(s, w), [], 'ไม่มีข้อผิดพลาด');
+  });
+  test('ทีมประจำประตู4', 'ลาทีหลัง แล้วกดปรับแก้ → เปลี่ยนแค่คนในทีมประตู4 สมาชิกหลักอยู่ที่เดิม', (t) => {
+    const s = setup(); const w = newWeek(s, KEY);
+    S.planWeek(s, KEY, 'fresh', seeded(340));
+    leave(w, id(s, 'วุ้นเส้น'), [2]);  // คู่ 3 ลาวันพุธ
+    const diff = S.planWeek(s, KEY, 'repair', seeded(341));
+    const seq = w.plan.map(p => pairNo(s, p.assign.gate3));
+    t.eq(seq, [1, 2, 4, 3, 5], 'คู่ 3 ↔ คู่ 4 สลับวันพุธ/พฤหัส: ' + seq.join(' → '));
+    const roster = S.rosterOf(s);
+    const moved = [].concat(...diff.map(x => x.list)).filter(c => !roster[c.id]);
+    t.eq(moved.map(c => nm(s, c.id)), [], 'สมาชิกหลักไม่ถูกย้าย');
+    t.eq(errorsOf(s, w), [], 'ไม่มีข้อผิดพลาด');
+  });
+  test('ทีมประจำประตู4', 'ไม่มีคู่ไหนมาครบ → จับคนที่มาจากคนละคู่มาอยู่ด้วยกัน', (t) => {
+    const s = setup(); const w = newWeek(s, KEY);
+    PAIRS.forEach((p, i) => { if (i < 4) leave(w, id(s, p[1]), [0]); else p.forEach(n => leave(w, id(s, n), [0])); });
+    S.planWeek(s, KEY, 'fresh', seeded(350));
+    t.eq(names(s, w.plan[0].assign.gate3), ['เปียโน', 'ใบหม่อน'], 'วันจันทร์ประตู4 = คนที่มาจากคู่ 1 และคู่ 2');
+    t.ok(w.plan[0].notes.some(n => n.includes('ไม่มีคู่ที่มาครบ')), 'มีหมายเหตุแจ้ง');
+    t.eq(checkInvariants(s, w, 0, w.plan[0]), [], 'ผ่านกฎทุกข้อ');
+  });
+  test('ทีมประจำประตู4', 'ตรวจเงื่อนไข: เอาสมาชิกหลักไปประตู4 หรือเอาคนในทีมไปจุดอื่น = ผิด', (t) => {
+    const s = setup(); const w = newWeek(s, KEY);
+    S.planWeek(s, KEY, 'fresh', seeded(360));
+    const p = w.plan[0];
+    const teamA = p.assign.gate3[0], mainB = p.assign.gate1[0];
+    S.replaceInPlan(p, 'gate3', teamA, mainB);   // สลับคนในทีมกับคนประตู1
+    const errs = S.validateDay(s, w, 0, p).filter(i => i.lv === 'error').map(i => i.msg);
+    t.ok(errs.some(e => e.includes('ไม่ได้อยู่ทีมประจำ')), 'แจ้ง: ' + (errs.find(e => e.includes('ไม่ได้อยู่ทีมประจำ')) || ''));
+    t.ok(errs.some(e => e.includes('อยู่ทีมประจำ') && e.includes('ไม่ควรอยู่')), 'แจ้ง: ' + (errs.find(e => e.includes('ไม่ควรอยู่')) || ''));
+  });
+  test('ทีมประจำประตู4', 'ทีมประตู4 ไม่ถูกนับเป็น "ยังไม่ถูกลงตาราง" และหัวตารางนับเฉพาะสมาชิกหลัก', (t) => {
+    const s = setup(); const w = newWeek(s, KEY);
+    S.planWeek(s, KEY, 'fresh', seeded(370));
+    const warns = S.validateDay(s, w, 0, w.plan[0]).map(i => i.msg);
+    t.ok(!warns.some(x => x.includes('ยังไม่ถูกลงตาราง')), 'ไม่มีคำเตือนคนตกหล่น');
+    t.eq(SH.toMatrix(SH.buildSheet(s, w, KEY, 'light'))[0][2], '25 คน', 'หัวตารางวันจันทร์ = 25 คน');
+  });
+
   // ── 10. ตารางสำหรับแคป (รูปแบบเดียวกับตารางที่สภาใช้)
   function sheetFixture() {
     const s = setup(); const w = newWeek(s, KEY);
@@ -467,7 +583,7 @@
   test('ตารางสำหรับแคป', 'ลำดับแถวและรูปแบบชื่อตรงกับตารางเดิม', (t) => {
     const { s, w, m, sh } = sheetFixture();
     const labels = m.slice(14).map(r => r[0]).filter(Boolean);
-    t.eq(labels.slice(0, 11), ['พิธีกร', 'เชิญธง', 'เวรบริหาร', 'ประตู1', 'ประตู2', 'ประตู3', 'มุมรักสิรินธร', 'สายเฉื่อยหน้าอาคาร9', 'ห้องน้ำสนามบาส', 'ห้องน้ำอาคาร10', 'โรงรถหน้าสหกรณ์'], 'ลำดับแถว: พิธีกร → เชิญธง → เวรบริหาร → ประตู → … → โรงรถ');
+    t.eq(labels.slice(0, 11), ['พิธีกร', 'เชิญธง', 'เวรบริหาร', 'ประตู1', 'ประตู2', 'ประตู4', 'มุมรักสิรินธร', 'สายเฉื่อยหน้าอาคาร9', 'ห้องน้ำสนามบาส', 'ห้องน้ำอาคาร10', 'โรงรถหน้าสหกรณ์'], 'ลำดับแถว: พิธีกร → เชิญธง → เวรบริหาร → ประตู → … → โรงรถ');
     const mcRow = m.find(r => r[0] === 'พิธีกร');
     t.eq(mcRow[2], names(s, w.plan[0].assign.mc).join('-'), `พิธีกรคั่นด้วย "-": ${mcRow[2]}`);
     const g1 = m.find(r => r[0] === 'ประตู1');

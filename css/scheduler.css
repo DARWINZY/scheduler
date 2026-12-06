@@ -279,3 +279,8 @@ ul.plain li { padding: 3px 0; border-bottom: 1px solid var(--border-light); font
   .card { padding: 12px; }
   .weeknav__label { width: 100%; margin: 0; }
 }
+
+/* ทีมประจำจุด */
+.grid tr.grp-row td { background: var(--accent-soft, #e3f1ee); padding: 8px 10px; border-top: 2px solid var(--accent, #1a7a6d); }
+.grid tr.team-row--odd td.sticky-col { box-shadow: inset 3px 0 0 var(--accent, #1a7a6d); }
+.tag--team { background: #e3f1ee; color: #1a7a6d; border: 1px solid #b7dcd4; }
