@@ -145,8 +145,8 @@
     t.eq([c('gate1'), c('gate2'), c('gate3')], [2, 2, 2], 'ประตู 1/2/4 จุดละ 2 คน');
     t.eq([c('sirindhorn'), c('garage')], [1, 1], 'มุมรักสิรินธร 1, โรงรถ 1');
     t.eq([c('slow9'), c('wcBasket'), c('wc10')], [2, 2, 2], 'อาคาร 9 / ห้องน้ำ ได้ 2 คนตามปกติ');
-    t.ok(c('slow5') >= 1 && c('slow5') <= 6 && c('slowDome') >= 1 && c('slowDome') <= 6, `สายเฉื่อยอาคาร 5 = ${c('slow5')}, หลังโดม = ${c('slowDome')} (1–6 คน)`);
-    t.ok(Math.abs(c('slow5') - c('slowDome')) <= 1, 'คนที่เหลือแบ่งสายเฉื่อย 2 จุดเท่า ๆ กัน');
+    t.ok(c('slow5') >= 5 && c('slow5') <= 6, `สายเฉื่อยหน้าอาคาร5 = ${c('slow5')} (ปกติ 5 คน สูงสุด 6)`);
+    t.eq(c('slowDome'), 2, 'สายเฉื่อยหลังโดม 2 คนพอ');
   });
 
   // ── 2. พิธีกร
@@ -330,19 +330,22 @@
     t.eq(consec, 0, `ตรวจ ${total} ครั้ง ซ้ำวันติดกัน ${consec} ครั้ง (รวมข้ามสัปดาห์ ศุกร์→จันทร์)`);
   });
   test('ไม่ซ้ำที่เดิม', '12 สัปดาห์: ในสัปดาห์เดียวกันแทบไม่กลับไปจุดเดิม', (t) => {
-    const s = setup(); let rep = 0, total = 0;
+    // หน้าอาคาร5 รับวันละ 5–6 คน (สัปดาห์ละ ~30 ที่) มากกว่าจำนวนคน → บางคนต้องได้ซ้ำ จึงนับแยก
+    const s = setup(); let rep = 0, total = 0, slow5Over = 0;
     for (let i = 0; i < 12; i++) {
       const w = newWeek(s, weekKey(i)); S.planWeek(s, weekKey(i), 'fresh', seeded(60 + i));
       const seen = {};
       S.forEachActiveDay(w, (d, p) => S.forEachPos(p, (pid, sid) => {
         const st = S.stationById(s, sid);
         if (!st || st.type !== 'normal') return;
+        seen[pid + sid] = (seen[pid + sid] || 0) + 1;
+        if (sid === 'slow5') { if (seen[pid + sid] > 2) slow5Over++; return; }
         total++;
-        if (seen[pid + sid]) rep++;
-        seen[pid + sid] = 1;
+        if (seen[pid + sid] > 1) rep++;
       }));
     }
-    t.ok(rep / total < 0.03, `ซ้ำในสัปดาห์ ${rep}/${total} ครั้ง (${(100 * rep / total).toFixed(1)}%)`);
+    t.ok(rep / total < 0.03, `จุดอื่นซ้ำในสัปดาห์ ${rep}/${total} ครั้ง (${(100 * rep / total).toFixed(1)}%)`);
+    t.eq(slow5Over, 0, 'ไม่มีใครอยู่หน้าอาคาร5 เกิน 2 วันในสัปดาห์เดียว');
   });
   test('ไม่ซ้ำที่เดิม', '12 สัปดาห์: แต่ละคนได้หมุนครบทุกจุด ไม่กระจุกจุดเดียว', (t) => {
     const s = setup();
@@ -370,12 +373,12 @@
     });
     t.ok(worst <= 0.08, `คนที่อยู่จุดเดียวมากเกินค่าเฉลี่ยของจุดนั้นมากที่สุด = +${(worst * 100).toFixed(0)}% (${worstName})`);
     t.eq(missing, [], 'สมาชิกทั่วไปทุกคนได้อยู่ครบทุกจุดใน 12 สัปดาห์');
-    let unbalanced = 0, days = 0;
+    let bad = 0, days = 0;
     for (let i = 0; i < 12; i++) S.forEachActiveDay(s.weeks[weekKey(i)], (d, p) => {
       days++;
-      if (Math.abs(p.assign.slow5.length - p.assign.slowDome.length) > 1) unbalanced++;
+      if (p.assign.slowDome.length > 1 && p.assign.slow5.length < 5) bad++;
     });
-    t.eq(unbalanced, 0, `สายเฉื่อยอาคาร 5 กับหลังโดมได้คนต่างกันไม่เกิน 1 คน ทั้ง ${days} วัน`);
+    t.eq(bad, 0, `หน้าอาคาร5 ได้ครบ 5 คนก่อนหลังโดมจะได้คนที่ 2 ทั้ง ${days} วัน`);
   });
 
   // ── 8. แก้ไขทีหลัง (ปรับแก้แบบเปลี่ยนน้อยที่สุด)
@@ -448,7 +451,10 @@
     S.planWeek(s, KEY, 'repair', seeded(25));
     const seq = w.plan.map(p => S.positionOf(p, 'new1'));
     t.ok(seq.every(x => x !== null), 'อยู่ในตารางทุกวัน: ' + seq.map(x => S.stationById(s, x) ? S.stationById(s, x).name : x).join(', '));
-    t.ok(seq.every((x, i) => i === 0 || x !== seq[i - 1]), 'คนใหม่ไม่ได้อยู่จุดเดิม 2 วันติดกัน');
+    t.ok(seq.every((x, i) => i === 0 || x === 'standby' || x !== seq[i - 1]), 'คนใหม่ไม่ได้อยู่จุดเดิม 2 วันติดกัน (ปรับแก้ไม่ย้ายคนเดิม ถ้าทุกจุดเต็มแล้ว คนใหม่เป็นสำรอง)');
+    S.planWeek(s, KEY, 'fresh', seeded(27));
+    const sb = w.plan.map(p => p.standby.map(x => nm(s, x)).join(','));
+    t.ok(new Set(sb).size === 5, 'มี 26 คน (เกินที่ว่าง 1) → จัดใหม่แล้ววนคนสำรองไม่ซ้ำกันทุกวัน: ' + sb.join(' / '));
     t.eq(errorsOf(s, w), [], 'ไม่มีข้อผิดพลาด');
   });
   test('รายชื่อ', 'สภาชุดใหม่ (ลบทั้งหมด ใส่ใหม่ 22 คน) จัดได้ปกติ', (t) => {
@@ -459,6 +465,17 @@
     const w = newWeek(s, KEY);
     S.planWeek(s, KEY, 'fresh', seeded(26));
     for (let d = 0; d < 5; d++) t.eq(checkInvariants(s, w, d, w.plan[d]), [], `${DAYS[d]} ผ่านกฎทุกข้อ`);
+  });
+
+  test('คนไม่พอ', 'คนขาด → เติมสายเฉื่อยหน้าอาคาร5 ก่อนหลังโดม (มา 16–25 คน)', (t) => {
+    const order = ['ลูกเกด', 'เกรซ', 'พีค', 'ซานต้า', 'เอย', 'โฮป', 'ปูน', 'ม่อน', 'น้ำหนึ่ง'];
+    for (let k = 0; k <= order.length; k++) {
+      const s = setup(); const w = newWeek(s, KEY);
+      order.slice(0, k).forEach(n => leave(w, id(s, n), [0]));
+      S.planWeek(s, KEY, 'fresh', seeded(90 + k));
+      const p = w.plan[0], a = p.assign.slow5.length, b = p.assign.slowDome.length;
+      t.ok(b <= 2 && (b < 2 || a >= 5) && (a <= 1 || p.assign.slow9.length === 2), `มา ${25 - k} คน → หน้าอาคาร5 ${a}, หลังโดม ${b}`);
+    }
   });
 
   // ── 9.5 ทีมประจำประตู4 (12 คน วนเป็นคู่)
@@ -575,14 +592,15 @@
     const { s, w, m } = sheetFixture();
     t.eq(m[2][0], 'สายเฉื่อยหน้าอาคาร5', 'แถวแรกของตารางคือสายเฉื่อยหน้าอาคาร5');
     t.eq(m.slice(2, 8).map(r => r[1]), ['ม.1', 'ม.2', 'ม.3', 'ม.4', 'ม.5', 'ม.6'], 'มีแถว ม.1–ม.6');
-    t.eq(m[8][0], 'สายเฉื่อยหลังโดม', 'ต่อด้วยสายเฉื่อยหลังโดม ม.1–ม.6');
+    t.eq(m[8][0], 'สายเฉื่อยหลังโดม', 'ต่อด้วยสายเฉื่อยหลังโดม');
+    t.eq(m.slice(8, 10).map(r => r[1]), ['ม.1', 'ม.2'], 'หลังโดมมีแค่ ม.1–ม.2');
     const tue = w.plan[1].assign.slow5.map(x => nm(s, x));
     t.eq(m.slice(2, 2 + tue.length).map(r => r[3]), tue, 'วันอังคารเติมชื่อตาม ม.1, ม.2, … : ' + tue.join(', '));
     t.ok(m.slice(2 + tue.length, 8).every(r => r[3] === ''), 'แถวที่เหลือว่าง');
   });
   test('ตารางสำหรับแคป', 'ลำดับแถวและรูปแบบชื่อตรงกับตารางเดิม', (t) => {
     const { s, w, m, sh } = sheetFixture();
-    const labels = m.slice(14).map(r => r[0]).filter(Boolean);
+    const labels = m.slice(10).map(r => r[0]).filter(Boolean);
     t.eq(labels.slice(0, 11), ['พิธีกร', 'เชิญธง', 'เวรบริหาร', 'ประตู1', 'ประตู2', 'ประตู4', 'มุมรักสิรินธร', 'สายเฉื่อยหน้าอาคาร9', 'ห้องน้ำสนามบาส', 'ห้องน้ำอาคาร10', 'โรงรถหน้าสหกรณ์'], 'ลำดับแถว: พิธีกร → เชิญธง → เวรบริหาร → ประตู → … → โรงรถ');
     const mcRow = m.find(r => r[0] === 'พิธีกร');
     t.eq(mcRow[2], names(s, w.plan[0].assign.mc).join('-'), `พิธีกรคั่นด้วย "-": ${mcRow[2]}`);

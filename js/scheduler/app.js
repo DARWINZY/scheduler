@@ -58,6 +58,14 @@
       if (!s.stations.some(st => Array.isArray(st.pairs) && st.pairs.length)) DF.addTeam(s.members, s.stations);
       s.version = 2;
     }
+    // v3: 5/7 ใส่พละวันอังคาร, สายเฉื่อยหน้าอาคาร5 ปกติ 5 คน (มาก่อน) หลังโดม 2 คนพอ
+    if (!(s.version >= 3)) {
+      s.classes['5/7'] = [1];
+      const set = (id, v) => { const st = s.stations.find(x => x.id === id); if (st) Object.assign(st, v); };
+      set('slow5', { ideal: 5, max: 6, priority: 3 });
+      set('slowDome', { ideal: 2, max: 2, priority: 4 });
+      s.version = 3;
+    }
     s.settings = Object.assign({}, d.settings, s.settings || {});
     s.weeks = s.weeks || {};
     Object.values(s.weeks).forEach(S.normalizeWeek);
@@ -721,7 +729,7 @@
       <p><b>3.1 คำนวณว่าแต่ละจุดได้กี่คน</b> จากจำนวนคนที่เหลือ</p>
       <ol><li>ให้ทุกจุดได้ "ขั้นต่ำ" ก่อน (ประตู 2, มุมรักสิรินธร 1, โรงรถ 1, จุดอื่น 1) เรียงตามลำดับความสำคัญ</li>
       <li>เติมจนถึง "ปกติ" (อาคาร 9 และห้องน้ำ 2 คน) ถ้าคนไม่พอจะเหลือจุดละ 1 คน</li>
-      <li>คนที่เหลือ เติมสายเฉื่อยอาคาร 5 และหลังโดมสลับกัน จนถึงจุดละ 6 คน</li></ol>
+      <li>สายเฉื่อยหน้าอาคาร5 ได้ก่อน (ปกติ 5 คน ถ้าเหลืออีกเติมได้ถึง 6) แล้วค่อยหลังโดม (2 คนพอ) · แก้จำนวน/ลำดับได้ในแท็บตั้งค่า</li></ol>
       <p><b>3.2 เลือกว่าใครอยู่จุดไหน</b> ด้วยคะแนนความซ้ำ (ยิ่งสูงยิ่งไม่ควรไป)</p>
       <table class="mini"><tr><td>อยู่จุดเดียวกับวันก่อนหน้า</td><td>+150</td></tr>
       <tr><td>อยู่จุดนี้แล้วในสัปดาห์นี้ (ต่อครั้ง)</td><td>+50</td></tr>

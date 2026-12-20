@@ -29,7 +29,7 @@ js/scheduler/
 ├── defaults.js    # รายชื่อ/ห้อง/จุดเวรเริ่มต้น
 └── app.js         # หน้าจอ
 tests/
-├── scheduler.test.js     # 44 เทส รวมสุ่ม 300 สัปดาห์
+├── scheduler.test.js     # 45 เทส รวมสุ่ม 300 สัปดาห์
 └── scheduler-tests.html  # รันเทสในเบราว์เซอร์
 ```
 

@@ -43,8 +43,8 @@
   // lanes = แยกแถว ม.1–ม.(สูงสุด) ในตารางสำหรับแคป
   // group = จุดที่คล้ายกัน ระบบจะพยายามไม่ให้คนวนอยู่กลุ่มเดิมทั้งสัปดาห์
   const STATIONS = [
-    { id: 'slow5', name: 'สายเฉื่อยหน้าอาคาร5', type: 'normal', min: 1, ideal: 1, max: 6, group: 'สายเฉื่อย', priority: 3, lanes: true },
-    { id: 'slowDome', name: 'สายเฉื่อยหลังโดม', type: 'normal', min: 1, ideal: 1, max: 6, group: 'สายเฉื่อย', priority: 3, lanes: true },
+    { id: 'slow5', name: 'สายเฉื่อยหน้าอาคาร5', type: 'normal', min: 1, ideal: 5, max: 6, group: 'สายเฉื่อย', priority: 3, lanes: true },
+    { id: 'slowDome', name: 'สายเฉื่อยหลังโดม', type: 'normal', min: 1, ideal: 2, max: 2, group: 'สายเฉื่อย', priority: 4, lanes: true },
     { id: 'mc', name: 'พิธีกร', type: 'mc', min: 2, ideal: 2, max: 2, group: '' },
     { id: 'flag', name: 'เชิญธง', type: 'flag', min: 2, ideal: 2, max: 2, group: '' },
     { id: 'exec', name: 'เวรบริหาร', type: 'exec', min: 1, ideal: 1, max: 1, group: '' },
@@ -84,7 +84,7 @@
     const stations = JSON.parse(JSON.stringify(STATIONS));
     addTeam(members, stations);
     return {
-      version: 2,
+      version: 3,
       members,
       classes: JSON.parse(JSON.stringify(CLASSES)),
       stations,
